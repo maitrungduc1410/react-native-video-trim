@@ -1027,6 +1027,9 @@ class VideoTrimmerViewController: UIViewController {
     }
     
     private func seekSmoothlyToTime(newChaseTime: CMTime) {
+        // AVPlayer throws NSInvalidArgumentException when seeking to an invalid time.
+        guard newChaseTime.isNumeric else { return }
+
         if CMTimeCompare(newChaseTime, chaseTime) != 0 {
             chaseTime = newChaseTime
             

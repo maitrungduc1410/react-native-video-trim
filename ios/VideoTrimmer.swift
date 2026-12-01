@@ -1015,7 +1015,14 @@ import AVFoundation
                 newRange = CMTimeRange(start: min, end: selectedRange.end)
                 didClamp = true
             }
-            
+
+            // The max-duration branch above can move start before the video start,
+            // so always keep it inside the video.
+            if CMTimeCompare(newRange.start, range.start) == -1 {
+                newRange = CMTimeRange(start: range.start, end: selectedRange.end)
+                didClamp = true
+            }
+
             if didClamp == true && didClamp != didClampWhilePanning {
                 impactFeedbackGenerator?.impactOccurred()
             }
@@ -1075,7 +1082,14 @@ import AVFoundation
                 newRange = CMTimeRange(start: selectedRange.start, end: min)
                 didClamp = true
             }
-            
+
+            // The max-duration branch above can move end past the video end, which
+            // later produces an invalid range (end < start) and crashes the seek.
+            if CMTimeCompare(newRange.end, range.end) == 1 {
+                newRange = CMTimeRange(start: selectedRange.start, end: range.end)
+                didClamp = true
+            }
+
             if didClamp == true && didClamp != didClampWhilePanning {
                 impactFeedbackGenerator?.impactOccurred()
             }
