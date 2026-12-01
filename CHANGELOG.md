@@ -1,5 +1,11 @@
 # react-native-video-trim
 
+## 8.3.3
+
+### Patch Changes
+
+- 63177d5: Fix an iOS crash ("Seeking is not possible to time {INVALID}") in `showEditor()` when dragging the trim handles near the end of the video with `maxDuration` set. The selection now always stays inside the video.
+
 ## 8.3.1
 
 ### Patch Changes
