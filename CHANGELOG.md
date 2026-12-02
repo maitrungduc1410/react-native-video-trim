@@ -1,5 +1,11 @@
 # react-native-video-trim
 
+## 8.3.5
+
+### Patch Changes
+
+- 8adf1fc: Fix trimming on Android (`showEditor()` and `trim()`) for videos whose audio can't be stored in an MP4, such as AMR from some camera apps. The audio is now converted to AAC instead of failing with "Could not find tag for codec". Videos with AAC or MP3 audio are still trimmed without re-encoding the audio.
+
 ## 8.3.3
 
 ### Patch Changes
