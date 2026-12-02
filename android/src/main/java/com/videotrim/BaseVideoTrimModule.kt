@@ -728,7 +728,10 @@ open class BaseVideoTrimModule internal constructor(
       if (removeAudio) {
         cmds.addAll(listOf("-c:v", "copy", "-an"))
       } else {
+        // -c:a overrides -c for audio only: AMR/Opus/... audio becomes AAC so it
+        // fits the .mp4, everything else is still stream-copied.
         cmds.addAll(listOf("-c", "copy"))
+        cmds.addAll(VideoTrimmerUtil.keepAudioArgs(url, resolvedOutputFile))
       }
       cmds.addAll(listOf("-metadata", "creation_time=$formattedDateTime", resolvedOutputFile))
       VideoTrimmerUtil.executeWithEncoderFallback(
@@ -749,6 +752,10 @@ open class BaseVideoTrimModule internal constructor(
       if (bitrate > 0) bitrateStr = "$bitrate"
       retriever.release()
     } catch (_: Exception) {}
+
+    // Probe once, not per encoder attempt.
+    val keepAudio = if (removeAudio || speed != 1.0) emptyList()
+      else VideoTrimmerUtil.keepAudioArgs(url, resolvedOutputFile)
 
     val buildCommand: (VideoTrimmerUtil.EncoderConfig) -> Array<String> = { config ->
       // -y overwrites the output file without prompting, so the encoder fallback
@@ -774,7 +781,7 @@ open class BaseVideoTrimModule internal constructor(
       when {
         removeAudio -> cmds.add("-an")
         speed != 1.0 -> cmds.addAll(listOf("-af", VideoTrimmerUtil.buildAtempoChain(speed)))
-        else -> cmds.addAll(listOf("-c:a", "copy"))
+        else -> cmds.addAll(keepAudio)
       }
       // Same high-tbr fix as compress: prevents duplicate DTS on sources like Pixel 7
       // recordings (45k tbr) when re-encoding with h264_mediacodec.

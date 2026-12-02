@@ -3,7 +3,10 @@ package com.videotrim.utils
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.RectF
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
+import android.net.Uri
 import android.util.Log
 import com.arthenica.ffmpegkit.FFmpegKit
 import com.arthenica.ffmpegkit.FFmpegSession
@@ -101,6 +104,63 @@ object VideoTrimmerUtil {
     }
     filters.add("atempo=$remaining")
     return filters.joinToString(",")
+  }
+
+  /** Output extensions written by FFmpeg's MP4 muxer, which has no tag for many audio codecs. */
+  private val MP4_FAMILY_EXTENSIONS = setOf("mp4", "m4a", "m4v")
+
+  /**
+   * Source audio MIME types that can be stream-copied into an MP4 as-is. Anything
+   * else (AMR from older camera apps, Opus, Vorbis, FLAC, ...) makes FFmpeg fail with
+   * "Could not find tag for codec ... codec not currently supported in container",
+   * so it is transcoded to AAC. Mirrors `mp4CompatibleAudioFormats` on iOS.
+   */
+  private val MP4_COMPATIBLE_AUDIO_MIMES = setOf(
+    "audio/mp4a-latm", // AAC (all profiles)
+    "audio/mpeg",      // MP3
+    "audio/ac3",
+    "audio/eac3",
+    "audio/alac",
+  )
+
+  /**
+   * Audio arguments for a trim that keeps the source audio at normal speed:
+   * `-c:a copy` when the source audio fits the output container, otherwise an AAC
+   * transcode of just the audio. Only MP4-family outputs are checked; other
+   * containers (wav, 3gp, ...) keep stream copy. When the source can't be probed
+   * (remote URL, unreadable file) we also keep stream copy, the previous behavior.
+   */
+  internal fun keepAudioArgs(inputFile: String, outputFile: String): List<String> {
+    val ext = outputFile.substringAfterLast('.', "").lowercase()
+    if (ext !in MP4_FAMILY_EXTENSIONS) return listOf("-c:a", "copy")
+    val mime = probeAudioMime(inputFile) ?: return listOf("-c:a", "copy")
+    if (mime in MP4_COMPATIBLE_AUDIO_MIMES) return listOf("-c:a", "copy")
+    Log.d(TAG, "Source audio '$mime' can't be copied into .$ext, transcoding audio to AAC")
+    return listOf("-c:a", "aac", "-b:a", "128k")
+  }
+
+  /**
+   * MIME type of the first audio track in a local source, or null when there is
+   * no audio track or the source can't be read. Remote URLs are skipped so this
+   * never does network I/O (it can run on the UI thread when the editor saves).
+   */
+  private fun probeAudioMime(source: String): String? {
+    if (source.startsWith("http://") || source.startsWith("https://")) return null
+    val path = if (StorageUtil.isFileExists(source)) source else Uri.parse(source).path
+    if (!StorageUtil.isFileExists(path)) return null
+
+    val extractor = MediaExtractor()
+    return try {
+      extractor.setDataSource(path!!)
+      (0 until extractor.trackCount)
+        .mapNotNull { extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME) }
+        .firstOrNull { it.startsWith("audio/") }
+    } catch (e: Exception) {
+      Log.w(TAG, "Could not probe audio codec of $source", e)
+      null
+    } finally {
+      extractor.release()
+    }
   }
 
   /**
@@ -461,7 +521,10 @@ object VideoTrimmerUtil {
       if (removeAudio) {
         cmds.addAll(listOf("-c:v", "copy", "-an"))
       } else {
+        // The stream-specific -c:a overrides -c for audio only, so video (and any
+        // other stream) is still copied when the audio has to become AAC.
         cmds.addAll(listOf("-c", "copy"))
+        cmds.addAll(keepAudioArgs(inputFile, outputFile))
       }
       cmds.addAll(listOf("-metadata", "creation_time=$formattedDateTime", outputFile))
       return executeWithEncoderFallback(
@@ -510,6 +573,9 @@ object VideoTrimmerUtil {
     // Preserve source quality by matching the original bitrate. Falls back to 10 Mbps.
     val bitrateStr = if (videoBitrate > 0) "$videoBitrate" else "10M"
 
+    // Probe once, not per encoder attempt.
+    val keepAudio = if (removeAudio || speed != 1.0) emptyList() else keepAudioArgs(inputFile, outputFile)
+
     // Note: Android FFmpegKit auto-rotates by default, so no -noautorotate is needed.
     // The transpose filters above only handle user-initiated rotation, not source metadata.
     val buildCommand: (EncoderConfig) -> Array<String> = { config ->
@@ -532,7 +598,7 @@ object VideoTrimmerUtil {
       when {
         removeAudio -> cmds.add("-an")
         speed != 1.0 -> cmds.addAll(listOf("-af", buildAtempoChain(speed)))
-        else -> cmds.addAll(listOf("-c:a", "copy"))
+        else -> cmds.addAll(keepAudio)
       }
       cmds.addAll(listOf("-metadata", "creation_time=$formattedDateTime", outputFile))
       cmds.toTypedArray()
