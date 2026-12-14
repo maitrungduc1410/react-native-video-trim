@@ -1,5 +1,5 @@
 ---
-description: "Cài đặt react-native-video-trim cho dự án React Native thuần hoặc Expo: CocoaPods, quyền trên iOS và Android, phiên bản SDK và gói FFmpegKit."
+description: "Cài đặt react-native-video-trim cho dự án React Native thuần hoặc Expo: CocoaPods hoặc SwiftPM, quyền trên iOS và Android, phiên bản SDK và gói FFmpegKit."
 ---
 
 # Cài đặt
@@ -48,6 +48,23 @@ cd ios && FFMPEGKIT_PACKAGE=https FFMPEGKIT_PACKAGE_VERSION='~> 6.0.6' pod insta
 ```
 
 Bạn cần package `https` để [mở tệp từ xa](/vi/guide/remote-files).
+
+### Swift Package Manager {#swift-package-manager}
+
+Từ React Native 0.87, native module có thể được link bằng Swift Package Manager thay cho CocoaPods. Thư viện có sẵn `Package.swift` nên React Native CLI tự nhận:
+
+```sh
+npx react-native spm add
+```
+
+FFmpegKit được lấy từ các repo `ffmpeg-kit-spm-<package>` trên GitHub. Chọn package bằng chính biến `FFMPEGKIT_PACKAGE` (`min`, `https`, `audio`, `video` hoặc `full`, mặc định `min`). SwiftPM đọc biến này khi Xcode resolve package, nên biến phải có trong môi trường mà Xcode chạy:
+
+```sh
+export FFMPEGKIT_PACKAGE=https
+npx react-native run-ios   # hoặc mở Xcode từ shell này: xed ios
+```
+
+Xcode mở từ Dock không thấy biến của shell. Khi đó hãy chạy `launchctl setenv FFMPEGKIT_PACKAGE https` rồi mở lại Xcode. Sau khi đổi package, chọn **File > Packages > Reset Package Caches** trong Xcode. `FFMPEGKIT_PACKAGE_VERSION` chỉ áp dụng cho CocoaPods, với SwiftPM phiên bản đi theo thư viện.
 
 ## Android {#android}
 

@@ -5,7 +5,44 @@
 
 #import <VideoTrimSpec/VideoTrimSpec.h>
 
-#if __has_include(<VideoTrim/VideoTrim-Swift.h>)
+#if defined(VIDEO_TRIM_SWIFTPM)
+// Swift Package Manager does not expose the generated -Swift.h header to this
+// target, so declare the Swift API here (see VideoTrimSwiftAPI.h).
+#import "VideoTrimSwiftAPI.h"
+
+@protocol VideoTrimProtocol
+- (void)emitEventToJSWithEventName:(NSString *)eventName body:(nullable NSDictionary<NSString *, id> *)body;
+@end
+
+@interface VideoTrimSwift : RCTEventEmitter <VideoTrimSwiftAPI>
+@property (nonatomic, weak, nullable) id<VideoTrimProtocol> delegate;
+@property (nonatomic) BOOL isNewArch;
+@end
+
+#if DEBUG
+#import <objc/runtime.h>
+
+// Fails fast when VideoTrimSwiftAPI.h declares a method the Swift class lacks.
+static void VideoTrimCheckSwiftAPI(void) {
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    Class cls = [VideoTrimSwift class];
+    for (BOOL isInstance : {YES, NO}) {
+      unsigned int count = 0;
+      struct objc_method_description *methods =
+          protocol_copyMethodDescriptionList(@protocol(VideoTrimSwiftAPI), YES, isInstance, &count);
+      for (unsigned int i = 0; i < count; i++) {
+        SEL sel = methods[i].name;
+        BOOL found = isInstance ? [cls instancesRespondToSelector:sel] : [cls respondsToSelector:sel];
+        NSCAssert(found, @"VideoTrimSwiftAPI.h declares %c%@, which VideoTrimSwift does not implement",
+                  isInstance ? '-' : '+', NSStringFromSelector(sel));
+      }
+      free(methods);
+    }
+  });
+}
+#endif
+#elif __has_include(<VideoTrim/VideoTrim-Swift.h>)
 // if use_frameworks! :static
 #import <VideoTrim/VideoTrim-Swift.h>
 #else
@@ -23,6 +60,9 @@ RCT_EXPORT_MODULE()
 
 - (instancetype)init {
   if (self = [super init]) {
+#if defined(VIDEO_TRIM_SWIFTPM) && DEBUG
+    VideoTrimCheckSwiftAPI();
+#endif
   }
   return self;
 }

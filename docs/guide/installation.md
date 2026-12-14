@@ -1,5 +1,5 @@
 ---
-description: "Install react-native-video-trim in a bare React Native or Expo app: CocoaPods, iOS and Android permissions, SDK versions and the FFmpegKit package."
+description: "Install react-native-video-trim in a bare React Native or Expo app: CocoaPods or SwiftPM, iOS and Android permissions, SDK versions and the FFmpegKit package."
 ---
 
 # Installation
@@ -48,6 +48,23 @@ cd ios && FFMPEGKIT_PACKAGE=https FFMPEGKIT_PACKAGE_VERSION='~> 6.0.6' pod insta
 ```
 
 You need the `https` package to [open remote files](/guide/remote-files).
+
+### Swift Package Manager
+
+React Native 0.87 and newer can link native modules with Swift Package Manager instead of CocoaPods. The library ships a `Package.swift`, so the React Native CLI picks it up on its own:
+
+```sh
+npx react-native spm add
+```
+
+FFmpegKit comes from the `ffmpeg-kit-spm-<package>` repositories on GitHub. Choose the package with the same `FFMPEGKIT_PACKAGE` variable (`min`, `https`, `audio`, `video` or `full`, default `min`). SwiftPM reads it when Xcode resolves packages, so it must be set in the environment Xcode runs in:
+
+```sh
+export FFMPEGKIT_PACKAGE=https
+npx react-native run-ios   # or open Xcode from this shell: xed ios
+```
+
+Xcode opened from the Dock does not see shell variables. Use `launchctl setenv FFMPEGKIT_PACKAGE https` and restart Xcode instead. After changing the package, run **File > Packages > Reset Package Caches** in Xcode. `FFMPEGKIT_PACKAGE_VERSION` only applies to CocoaPods; with SwiftPM the version follows the library.
 
 ## Android
 

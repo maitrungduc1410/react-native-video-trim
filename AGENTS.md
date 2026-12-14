@@ -61,6 +61,7 @@ docs/                         # Yarn workspace: VitePress site + TypeDoc API ref
   typedoc.json                # API reference from src/index.tsx -> docs/api (generated, gitignored)
 
 VideoTrim.podspec             # CocoaPods spec (reads FFMPEGKIT_PACKAGE env var)
+Package.swift                 # Swift Package Manager manifest (reads FFMPEGKIT_PACKAGE env var)
 ```
 
 ## Architecture & Data Flow
@@ -379,6 +380,8 @@ Caching: Yarn deps, Gradle, CocoaPods, Turborepo outputs.
 ### iOS
 
 - **Podspec**: `VideoTrim.podspec` at repo root. FFmpegKit package variant is configurable via `ENV['FFMPEGKIT_PACKAGE']` (defaults to `min`). Version via `ENV['FFMPEGKIT_PACKAGE_VERSION']` (defaults to `~> 6.0`).
+- **Swift Package Manager**: `Package.swift` at repo root, for apps that link native modules with SwiftPM (RN 0.87+). SwiftPM can't mix Swift and Obj-C++ in one target, so it builds `VideoTrimSwift` (the Swift files) and `VideoTrim` (`VideoTrim.mm`, depends on `VideoTrimSwift`). FFmpegKit comes from `ffmpeg-kit-spm-<FFMPEGKIT_PACKAGE>`; `FFMPEGKIT_PACKAGE_VERSION` does not apply. `VideoTrim.mm` can't import the generated `-Swift.h` there, so under `VIDEO_TRIM_SWIFTPM` it declares the Swift API in `ios/swiftpm/include/VideoTrimSwiftAPI.h` (excluded from the podspec). **When you add or change an `@objc` method that `VideoTrim.mm` calls, update that header too.** A missing declaration fails the SwiftPM build; a declared method the Swift class lacks fails `VideoTrimCheckSwiftAPI` (a Debug-only assertion at module init). Argument types are not checked.
+  - *Tried and shelved: compile-time check.* Reversing the dependency (`VideoTrimSwift` depends on `VideoTrim` and adds `extension VideoTrim: VideoTrimSwiftAPI {}`) makes the compiler check the header, and it did catch label mismatches (fixable with `NS_SWIFT_NAME`). It fails on argument types: the Swift methods take `NSDictionary`, while an `NSDictionary *` in an Obj-C header imports as `[AnyHashable: Any]`, so the class can't conform (`@compatibility_alias` does not help). Making it work means changing those parameters to `[String: Any]` across `VideoTrim.swift` and possibly `VideoTrimmerViewController`, which touches the CocoaPods path too. Not worth it for now; revisit if the header drifts in practice.
 - **Bridge pattern**: `VideoTrim.mm` is Obj-C++ — under New Arch it subclasses `NativeVideoTrimSpecBase` and holds a `VideoTrimSwift` instance; under Old Arch it uses `RCT_EXTERN_REMAP_MODULE`. Swift class `VideoTrim` (exposed as `VideoTrimSwift` to Obj-C) is the real implementation.
 - **Config dict (New Arch)**: `showEditor:config:` in `VideoTrim.mm` destructures the codegen `JS::NativeVideoTrim::EditorConfig` struct field-by-field into an `NSMutableDictionary` before handing it to Swift. Old Arch passes the dict through unchanged via `RCT_EXTERN_METHOD`. **Any new `EditorConfig` field must be added to this dict-copy block** or it will silently default on iOS New Arch only — see "Adding a new `EditorConfig` field" above.
 - **Event forwarding (New Arch)**: Swift calls `delegate?.emitEventToJS(eventName:body:)` → Obj-C `VideoTrim` dispatches to codegen `emitOn*` methods.

@@ -29,6 +29,8 @@ cd ios && FFMPEGKIT_PACKAGE=https pod install
 
 Use `FFMPEGKIT_PACKAGE_VERSION` if you need a version other than the default `~> 6.0.6`. Set `FFMPEGKIT_PACKAGE` every time you run `pod install` (a script helps), or the next install switches back to `min`.
 
+With [Swift Package Manager](/guide/installation#swift-package-manager), set `FFMPEGKIT_PACKAGE=https` in the environment Xcode runs in instead.
+
 ## Usage
 
 ```ts

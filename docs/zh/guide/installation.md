@@ -1,5 +1,5 @@
 ---
-description: "在 React Native 或 Expo 项目中安装 react-native-video-trim：CocoaPods、iOS 与 Android 权限、SDK 版本和 FFmpegKit 包。"
+description: "在 React Native 或 Expo 项目中安装 react-native-video-trim：CocoaPods 或 SwiftPM、iOS 与 Android 权限、SDK 版本和 FFmpegKit 包。"
 ---
 
 # 安装
@@ -48,6 +48,23 @@ cd ios && FFMPEGKIT_PACKAGE=https FFMPEGKIT_PACKAGE_VERSION='~> 6.0.6' pod insta
 ```
 
 要[打开远程文件](/zh/guide/remote-files)，需要使用 `https` 包。
+
+### Swift Package Manager {#swift-package-manager}
+
+React Native 0.87 及以上版本可以用 Swift Package Manager 代替 CocoaPods 链接原生模块。本库自带 `Package.swift`，React Native CLI 会自动识别：
+
+```sh
+npx react-native spm add
+```
+
+FFmpegKit 来自 GitHub 上的 `ffmpeg-kit-spm-<package>` 仓库。同样用 `FFMPEGKIT_PACKAGE` 选择包（`min`、`https`、`audio`、`video` 或 `full`，默认 `min`）。SwiftPM 在 Xcode 解析依赖包时读取该变量，因此它必须存在于 Xcode 运行的环境中：
+
+```sh
+export FFMPEGKIT_PACKAGE=https
+npx react-native run-ios   # 或在此 shell 中打开 Xcode：xed ios
+```
+
+从 Dock 打开的 Xcode 读不到 shell 变量，此时请执行 `launchctl setenv FFMPEGKIT_PACKAGE https` 并重启 Xcode。更换包之后，在 Xcode 中执行 **File > Packages > Reset Package Caches**。`FFMPEGKIT_PACKAGE_VERSION` 只对 CocoaPods 生效，使用 SwiftPM 时版本跟随本库。
 
 ## Android {#android}
 
