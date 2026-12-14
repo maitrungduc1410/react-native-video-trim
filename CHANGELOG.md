@@ -1,5 +1,11 @@
 # react-native-video-trim
 
+## 8.4.0
+
+### Minor Changes
+
+- 7779a29: Support Swift Package Manager on iOS. Apps that link native modules with SwiftPM (React Native 0.87 and newer) can now build with the library; choose the FFmpegKit package with `FFMPEGKIT_PACKAGE`, as with CocoaPods.
+
 ## 8.3.5
 
 ### Patch Changes
