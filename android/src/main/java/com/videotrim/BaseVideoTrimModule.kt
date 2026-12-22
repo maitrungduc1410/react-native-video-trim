@@ -957,18 +957,21 @@ open class BaseVideoTrimModule internal constructor(
       }
       cmds.addAll(config.args)
       if (frameRate > 0) {
+        // -r already forces a constant frame rate; FFmpeg rejects it together with -fps_mode vfr.
         cmds.addAll(listOf("-r", "$frameRate"))
+      } else {
+        // -fps_mode vfr prevents frame duplication / non-monotonic DTS errors that
+        // occur when the source has an unusually high time-base (e.g. Pixel 7 recordings
+        // with 45k tbr). Without this, h264_mediacodec tries to encode at the tbr rate,
+        // producing hundreds of duplicate frames and then a fatal muxer DTS collision.
+        cmds.addAll(listOf("-fps_mode", "vfr"))
       }
       if (removeAudio) {
         cmds.add("-an")
       } else {
         cmds.addAll(listOf("-c:a", "aac"))
       }
-      // -fps_mode vfr prevents frame duplication / non-monotonic DTS errors that
-      // occur when the source has an unusually high time-base (e.g. Pixel 7 recordings
-      // with 45k tbr). Without this, h264_mediacodec tries to encode at the tbr rate,
-      // producing hundreds of duplicate frames and then a fatal muxer DTS collision.
-      cmds.addAll(listOf("-fps_mode", "vfr", "-y", outputFile))
+      cmds.addAll(listOf("-y", outputFile))
       cmds.toTypedArray()
     }
 
