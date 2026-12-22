@@ -1,5 +1,11 @@
 # react-native-video-trim
 
+## 8.4.1
+
+### Patch Changes
+
+- 45c8d36: Fix `compress()` always failing on Android when `frameRate` is set.
+
 ## 8.4.0
 
 ### Minor Changes
