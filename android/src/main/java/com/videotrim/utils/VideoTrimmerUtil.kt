@@ -139,12 +139,17 @@ object VideoTrimmerUtil {
     return listOf("-c:a", "aac", "-b:a", "128k")
   }
 
+  /** MIME type of the first audio track, or null (see [probeTrackFormat]). */
+  private fun probeAudioMime(source: String): String? =
+    probeTrackFormat(source, "audio/")?.getString(MediaFormat.KEY_MIME)
+
   /**
-   * MIME type of the first audio track in a local source, or null when there is
-   * no audio track or the source can't be read. Remote URLs are skipped so this
-   * never does network I/O (it can run on the UI thread when the editor saves).
+   * Format of the first track in a local source whose MIME type starts with
+   * [mimePrefix], or null when there is no such track or the source can't be
+   * read. Remote URLs are skipped so this never does network I/O (it can run on
+   * the UI thread when the editor saves).
    */
-  private fun probeAudioMime(source: String): String? {
+  private fun probeTrackFormat(source: String, mimePrefix: String): MediaFormat? {
     if (source.startsWith("http://") || source.startsWith("https://")) return null
     val path = if (StorageUtil.isFileExists(source)) source else Uri.parse(source).path
     if (!StorageUtil.isFileExists(path)) return null
@@ -153,14 +158,38 @@ object VideoTrimmerUtil {
     return try {
       extractor.setDataSource(path!!)
       (0 until extractor.trackCount)
-        .mapNotNull { extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME) }
-        .firstOrNull { it.startsWith("audio/") }
+        .map { extractor.getTrackFormat(it) }
+        .firstOrNull { it.getString(MediaFormat.KEY_MIME)?.startsWith(mimePrefix) == true }
     } catch (e: Exception) {
-      Log.w(TAG, "Could not probe audio codec of $source", e)
+      Log.w(TAG, "Could not probe the $mimePrefix track of $source", e)
       null
     } finally {
       extractor.release()
     }
+  }
+
+  /**
+   * Options for FFmpeg's `h264_metadata` / `hevc_metadata` bitstream filters that
+   * label the output with the source's HDR colours (BT.2020 with HLG or PQ), or
+   * null when the source isn't HDR or can't be probed (e.g. a remote URL).
+   *
+   * FFmpeg 6.0's MediaCodec encoders don't pass the colours to Android (6.1 and
+   * newer do), so without this only the MP4 container says HDR and the video
+   * stream says "unspecified". The filter only changes the labels, not the
+   * picture. The numbers are ITU-T H.273 code points.
+   */
+  private fun hdrMetadataOptions(source: String): String? {
+    val format = probeTrackFormat(source, "video/") ?: return null
+    if (!format.containsKey(MediaFormat.KEY_COLOR_STANDARD) ||
+      !format.containsKey(MediaFormat.KEY_COLOR_TRANSFER) ||
+      format.getInteger(MediaFormat.KEY_COLOR_STANDARD) != MediaFormat.COLOR_STANDARD_BT2020
+    ) return null
+    val transfer = when (format.getInteger(MediaFormat.KEY_COLOR_TRANSFER)) {
+      MediaFormat.COLOR_TRANSFER_HLG -> 18
+      MediaFormat.COLOR_TRANSFER_ST2084 -> 16
+      else -> return null
+    }
+    return "colour_primaries=9:transfer_characteristics=$transfer:matrix_coefficients=9"
   }
 
   /**
@@ -231,15 +260,27 @@ object VideoTrimmerUtil {
    *
    * The chain only matters for the re-encode branch (transform/crop/precise/
    * speed); the default stream-copy path doesn't open an encoder at all.
+   *
+   * Pass [source] to keep its HDR colour labels in the hardware-encoded stream
+   * (see [hdrMetadataOptions]). `merge` leaves it out because its inputs may have
+   * different colours.
    */
-  internal fun reEncodeEncoderConfigs(bitrateStr: String): List<EncoderConfig> = listOf(
-    EncoderConfig(listOf("-c:v", "h264_mediacodec", "-b:v", bitrateStr)),
-    EncoderConfig(listOf("-c:v", "hevc_mediacodec", "-b:v", bitrateStr, "-tag:v", "hvc1")),
-    EncoderConfig(
-      args = listOf("-c:v", "mpeg4", "-q:v", "3", "-pix_fmt", "yuv420p"),
-      maxLongSide = MPEG4_FALLBACK_MAX_LONG_SIDE,
-    ),
-  )
+  internal fun reEncodeEncoderConfigs(bitrateStr: String, source: String? = null): List<EncoderConfig> {
+    val hdrOptions = source?.let { hdrMetadataOptions(it) }
+    fun hdrArgs(filter: String) =
+      if (hdrOptions != null) listOf("-bsf:v", "$filter=$hdrOptions") else emptyList()
+
+    return listOf(
+      EncoderConfig(listOf("-c:v", "h264_mediacodec", "-b:v", bitrateStr) + hdrArgs("h264_metadata")),
+      EncoderConfig(
+        listOf("-c:v", "hevc_mediacodec", "-b:v", bitrateStr, "-tag:v", "hvc1") + hdrArgs("hevc_metadata")
+      ),
+      EncoderConfig(
+        args = listOf("-c:v", "mpeg4", "-q:v", "3", "-pix_fmt", "yuv420p"),
+        maxLongSide = MPEG4_FALLBACK_MAX_LONG_SIDE,
+      ),
+    )
+  }
 
   /**
    * Build an FFmpeg `scale` filter (for `-vf` chains) that downscales so the
@@ -605,7 +646,7 @@ object VideoTrimmerUtil {
     }
 
     return executeWithEncoderFallback(
-      encoderConfigs = reEncodeEncoderConfigs(bitrateStr),
+      encoderConfigs = reEncodeEncoderConfigs(bitrateStr, inputFile),
       buildCommand = buildCommand,
       videoDurationMs = outputDurationMs,
       callbacks = callbacks,

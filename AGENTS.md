@@ -153,6 +153,8 @@ Every Android entry point that opens a video encoder routes through the helper:
 
 `TrimCallbacks.onError` has signature `(message: String, code: ErrorCode, session: FFmpegSession?) -> Unit`. Callers can use the default `message` (editor save, headless trim) or extract `session.allLogsAsString` / `session.returnCode` to build a custom message (compress, merge — which preserve their pre-existing `"<X> failed: rc N\n<full logs>"` rejection format so consumers matching on that prefix don't break).
 
+**HDR colour labels:** FFmpeg 6.0's `*_mediacodec` encoders don't pass colours to Android (6.1+ does), so an HDR source would come out with an "unspecified" video stream while the MP4 container still says HDR. Pass the source to `reEncodeEncoderConfigs(bitrateStr, source)` and it adds the `h264_metadata` / `hevc_metadata` bitstream filter for BT.2020 HLG/PQ sources. Not covered: SDR, remote URLs (never probed) and `merge` (inputs may differ). It can be removed once the default FFmpegKit is 7.1 or newer. iOS is not affected.
+
 **Why this is Android-only:**
 
 - Android's `h264_mediacodec` goes through OMX / MediaCodec → vendor IL → vendor hardware. Every chipset vendor (Qualcomm, MediaTek, Samsung, Huawei, Unisoc, …) ships their own implementation with their own quirks; configure-time rejection of valid H.264 inputs is real and reproducible (LG G8 ThinQ on Snapdragon 855, certain Samsung Galaxy models on HEVC inputs, etc.). The failure can hit any encode path — the bug is encoder-specific, not API-specific.
@@ -175,7 +177,7 @@ val buildCommand: (VideoTrimmerUtil.EncoderConfig) -> Array<String> = { config -
   // fixed target dimensions use `VideoTrimmerUtil.capDimensionsToLongSide(...)`.
 }
 VideoTrimmerUtil.executeWithEncoderFallback(
-  encoderConfigs = VideoTrimmerUtil.reEncodeEncoderConfigs(bitrateStr),
+  encoderConfigs = VideoTrimmerUtil.reEncodeEncoderConfigs(bitrateStr, source), // source: keeps HDR labels
   buildCommand = buildCommand,
   videoDurationMs = 0,
   callbacks = VideoTrimmerUtil.TrimCallbacks(...),
