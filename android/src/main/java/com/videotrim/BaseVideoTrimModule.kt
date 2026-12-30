@@ -790,7 +790,7 @@ open class BaseVideoTrimModule internal constructor(
     }
 
     VideoTrimmerUtil.executeWithEncoderFallback(
-      encoderConfigs = VideoTrimmerUtil.reEncodeEncoderConfigs(bitrateStr),
+      encoderConfigs = VideoTrimmerUtil.reEncodeEncoderConfigs(bitrateStr, VideoTrimmerUtil.hdrColourArgs(url)),
       buildCommand = buildCommand,
       videoDurationMs = 0,
       callbacks = callbacks,
@@ -995,7 +995,7 @@ open class BaseVideoTrimModule internal constructor(
     )
 
     VideoTrimmerUtil.executeWithEncoderFallback(
-      encoderConfigs = VideoTrimmerUtil.reEncodeEncoderConfigs(bitrateStr),
+      encoderConfigs = VideoTrimmerUtil.reEncodeEncoderConfigs(bitrateStr, VideoTrimmerUtil.hdrColourArgs(url)),
       buildCommand = buildCommand,
       videoDurationMs = 0,
       callbacks = callbacks,

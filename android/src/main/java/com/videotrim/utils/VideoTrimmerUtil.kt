@@ -144,7 +144,14 @@ object VideoTrimmerUtil {
    * no audio track or the source can't be read. Remote URLs are skipped so this
    * never does network I/O (it can run on the UI thread when the editor saves).
    */
-  private fun probeAudioMime(source: String): String? {
+  private fun probeAudioMime(source: String): String? =
+    probeTrackFormat(source, "audio/")?.getString(MediaFormat.KEY_MIME)
+
+  /**
+   * Format of the first track whose MIME type starts with [mimePrefix] in a
+   * local source, or null when there is none or the source can't be read.
+   */
+  private fun probeTrackFormat(source: String, mimePrefix: String): MediaFormat? {
     if (source.startsWith("http://") || source.startsWith("https://")) return null
     val path = if (StorageUtil.isFileExists(source)) source else Uri.parse(source).path
     if (!StorageUtil.isFileExists(path)) return null
@@ -153,14 +160,40 @@ object VideoTrimmerUtil {
     return try {
       extractor.setDataSource(path!!)
       (0 until extractor.trackCount)
-        .mapNotNull { extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME) }
-        .firstOrNull { it.startsWith("audio/") }
+        .map { extractor.getTrackFormat(it) }
+        .firstOrNull { it.getString(MediaFormat.KEY_MIME)?.startsWith(mimePrefix) == true }
     } catch (e: Exception) {
-      Log.w(TAG, "Could not probe audio codec of $source", e)
+      Log.w(TAG, "Could not probe $mimePrefix track of $source", e)
       null
     } finally {
       extractor.release()
     }
+  }
+
+  /**
+   * Bitstream filter that writes the source's HDR colours (BT.2020 with HLG or
+   * PQ) into the H.264 stream, or an empty list when the source isn't HDR.
+   *
+   * FFmpeg 6.0's MediaCodec encoders don't pass colours to Android, so without
+   * this only the MP4 container says the video is HDR and the H.264 stream says
+   * "unspecified". Tools that read the stream then can't convert the colours.
+   * The numbers are the ITU-T H.273 code points that `h264_metadata` expects.
+   */
+  internal fun hdrColourArgs(source: String): List<String> {
+    val format = probeTrackFormat(source, "video/") ?: return emptyList()
+    if (!format.containsKey(MediaFormat.KEY_COLOR_STANDARD) ||
+      !format.containsKey(MediaFormat.KEY_COLOR_TRANSFER) ||
+      format.getInteger(MediaFormat.KEY_COLOR_STANDARD) != MediaFormat.COLOR_STANDARD_BT2020
+    ) return emptyList()
+    val transfer = when (format.getInteger(MediaFormat.KEY_COLOR_TRANSFER)) {
+      MediaFormat.COLOR_TRANSFER_HLG -> 18
+      MediaFormat.COLOR_TRANSFER_ST2084 -> 16
+      else -> return emptyList()
+    }
+    return listOf(
+      "-bsf:v",
+      "h264_metadata=colour_primaries=9:transfer_characteristics=$transfer:matrix_coefficients=9",
+    )
   }
 
   /**
@@ -231,9 +264,14 @@ object VideoTrimmerUtil {
    *
    * The chain only matters for the re-encode branch (transform/crop/precise/
    * speed); the default stream-copy path doesn't open an encoder at all.
+   *
+   * [h264Args] are added to the H.264 attempt only (see [hdrColourArgs]).
    */
-  internal fun reEncodeEncoderConfigs(bitrateStr: String): List<EncoderConfig> = listOf(
-    EncoderConfig(listOf("-c:v", "h264_mediacodec", "-b:v", bitrateStr)),
+  internal fun reEncodeEncoderConfigs(
+    bitrateStr: String,
+    h264Args: List<String> = emptyList(),
+  ): List<EncoderConfig> = listOf(
+    EncoderConfig(listOf("-c:v", "h264_mediacodec", "-b:v", bitrateStr) + h264Args),
     EncoderConfig(listOf("-c:v", "hevc_mediacodec", "-b:v", bitrateStr, "-tag:v", "hvc1")),
     EncoderConfig(
       args = listOf("-c:v", "mpeg4", "-q:v", "3", "-pix_fmt", "yuv420p"),
@@ -605,7 +643,7 @@ object VideoTrimmerUtil {
     }
 
     return executeWithEncoderFallback(
-      encoderConfigs = reEncodeEncoderConfigs(bitrateStr),
+      encoderConfigs = reEncodeEncoderConfigs(bitrateStr, hdrColourArgs(inputFile)),
       buildCommand = buildCommand,
       videoDurationMs = outputDurationMs,
       callbacks = callbacks,
