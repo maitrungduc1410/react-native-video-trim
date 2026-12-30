@@ -1,5 +1,11 @@
 # react-native-video-trim
 
+## 8.4.2
+
+### Patch Changes
+
+- efade10: Fix HDR videos losing their colour information in the video stream on Android when `compress()`, `trim()` or the editor re-encodes them.
+
 ## 8.4.1
 
 ### Patch Changes
