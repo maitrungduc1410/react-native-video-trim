@@ -20,6 +20,7 @@ import iknow.android.utils.DeviceUtil
 import iknow.android.utils.UnitConverter
 import iknow.android.utils.callback.SingleCallback
 import iknow.android.utils.thread.BackgroundExecutor
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.TimeZone
@@ -177,6 +178,9 @@ object VideoTrimmerUtil {
    * newer do), so without this only the MP4 container says HDR and the video
    * stream says "unspecified". The filter only changes the labels, not the
    * picture. The numbers are ITU-T H.273 code points.
+   *
+   * Only use them on a finished file (see [labelOutput]), never in the encode
+   * command.
    */
   private fun hdrMetadataOptions(source: String): String? {
     val format = probeTrackFormat(source, "video/") ?: return null
@@ -219,10 +223,15 @@ object VideoTrimmerUtil {
    * longer edge does not exceed it (see [capLongSideFilter] for `-vf` paths and
    * [capDimensionsToLongSide] for `-filter_complex` paths). When null, the
    * attempt keeps the source resolution.
+   *
+   * When [labelFilter] is non-null, [executeWithEncoderFallback] runs that
+   * bitstream filter over the finished file (see [labelOutput]). Call sites don't
+   * need to do anything with it.
    */
   internal data class EncoderConfig(
     val args: List<String>,
     val maxLongSide: Int? = null,
+    val labelFilter: String? = null,
   ) {
     /**
      * Human-readable name of the video encoder this attempt uses, parsed from
@@ -267,13 +276,15 @@ object VideoTrimmerUtil {
    */
   internal fun reEncodeEncoderConfigs(bitrateStr: String, source: String? = null): List<EncoderConfig> {
     val hdrOptions = source?.let { hdrMetadataOptions(it) }
-    fun hdrArgs(filter: String) =
-      if (hdrOptions != null) listOf("-bsf:v", "$filter=$hdrOptions") else emptyList()
 
     return listOf(
-      EncoderConfig(listOf("-c:v", "h264_mediacodec", "-b:v", bitrateStr) + hdrArgs("h264_metadata")),
       EncoderConfig(
-        listOf("-c:v", "hevc_mediacodec", "-b:v", bitrateStr, "-tag:v", "hvc1") + hdrArgs("hevc_metadata")
+        args = listOf("-c:v", "h264_mediacodec", "-b:v", bitrateStr),
+        labelFilter = hdrOptions?.let { "h264_metadata=$it" },
+      ),
+      EncoderConfig(
+        args = listOf("-c:v", "hevc_mediacodec", "-b:v", bitrateStr, "-tag:v", "hvc1"),
+        labelFilter = hdrOptions?.let { "hevc_metadata=$it" },
       ),
       EncoderConfig(
         args = listOf("-c:v", "mpeg4", "-q:v", "3", "-pix_fmt", "yuv420p"),
@@ -366,7 +377,8 @@ object VideoTrimmerUtil {
    * The command is built lazily per attempt by [buildCommand], which receives
    * the current encoder args (e.g. `-c:v h264_mediacodec -b:v 8000000`) and
    * returns the full argv. This lets each attempt swap only the encoder
-   * portion while reusing the same input/filter/output args.
+   * portion while reusing the same input/filter/output args. The output path
+   * must be the last argument.
    *
    * On non-success non-cancel completion, the session log is scanned via
    * [classifyFFmpegError]. If it looks like a hardware encoder rejection and
@@ -439,7 +451,11 @@ object VideoTrimmerUtil {
             val okMap = Arguments.createMap()
             okMap.putString("message", successMsg)
             callbacks.onLog(okMap)
-            callbacks.onSuccess()
+            if (encoderConfig.labelFilter != null) {
+              labelOutput(trimSession, command.last(), encoderConfig, callbacks)
+            } else {
+              callbacks.onSuccess()
+            }
           }
           ReturnCode.isCancel(returnCode) -> callbacks.onCancel()
           else -> {
@@ -506,6 +522,74 @@ object VideoTrimmerUtil {
 
     // If cancel arrived between the iterator check and session start, cancel
     // immediately so the FFmpeg session won't run to completion.
+    if (trimSession.cancelled) {
+      session.cancel()
+    }
+  }
+
+  /**
+   * Write [EncoderConfig.labelFilter] into the finished [outputFile] with a stream
+   * copy, then settle [callbacks].
+   *
+   * This can't be a `-bsf:v` on the encode itself. When the width or height isn't a
+   * multiple of 16 (e.g. 1080p), FFmpeg 6.0's MediaCodec encoders return blank
+   * packets between the real ones. A bitstream filter takes a blank packet as the
+   * end of the stream and rejects everything after it, so almost every frame is
+   * lost while FFmpeg still reports success.
+   *
+   * If this step fails, the encoded file is kept as it is: missing labels are
+   * better than no video.
+   */
+  private fun labelOutput(
+    trimSession: TrimSession,
+    outputFile: String,
+    encoderConfig: EncoderConfig,
+    callbacks: TrimCallbacks,
+  ) {
+    if (trimSession.cancelled) {
+      callbacks.onCancel()
+      return
+    }
+
+    // Same folder, so the rename below is atomic. Same prefix and extension, so
+    // cleanFiles() finds a leftover and FFmpeg picks the same container.
+    val output = File(outputFile)
+    val labelled = File(output.parentFile, "${output.nameWithoutExtension}_labelled.${output.extension}")
+
+    // -map_metadata 0 looks redundant but keeps creation_time, which FFmpeg
+    // drops when it copies the metadata by default.
+    val command = mutableListOf(
+      "-y", "-i", outputFile,
+      "-map", "0:v", "-map", "0:a?", "-map_metadata", "0",
+      "-c", "copy", "-bsf:v", encoderConfig.labelFilter!!,
+    )
+    val tagIndex = encoderConfig.args.indexOf("-tag:v")
+    if (tagIndex >= 0) command.addAll(encoderConfig.args.subList(tagIndex, tagIndex + 2))
+    command.add(labelled.path)
+    Log.d(TAG, "Label command: ${command.joinToString(" ")}")
+
+    val session = FFmpegKit.executeWithArgumentsAsync(command.toTypedArray()) { session ->
+      val cancelled = trimSession.cancelled || ReturnCode.isCancel(session.returnCode)
+      val replaced = !cancelled && ReturnCode.isSuccess(session.returnCode) && labelled.renameTo(output)
+      if (!replaced) labelled.delete()
+
+      UiThreadUtil.runOnUiThread {
+        if (cancelled) {
+          callbacks.onCancel()
+          return@runOnUiThread
+        }
+        if (!replaced) {
+          val message = "Could not write the HDR colour labels; keeping the video without them"
+          Log.w(TAG, "$message (rc ${session.returnCode})\n${session.allLogsAsString}")
+          val map = Arguments.createMap()
+          map.putString("message", message)
+          callbacks.onLog(map)
+        }
+        callbacks.onSuccess()
+      }
+    }
+
+    trimSession.setCurrentSession(session)
     if (trimSession.cancelled) {
       session.cancel()
     }
